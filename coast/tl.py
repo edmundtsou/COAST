@@ -10,6 +10,8 @@ from anndata import AnnData
 from scipy import sparse
 from scipy.stats import spearmanr
 
+from . import _portable
+
 
 def label_clusters(adata: AnnData, panels: Mapping[str, Sequence[str]], cluster_key: str = "leiden",
                    key_added: str = "label", min_score: float = 0.5, n_top_genes: int | None = 2000) -> pd.DataFrame:
@@ -92,7 +94,7 @@ def pseudostructure(adata: AnnData, use_rep: str = "X_harmony", early_genes: Seq
     if (early_genes or late_genes) and spearmanr(t, axis).statistic < 0:
         t, node_t, nodes = -t, -node_t[::-1], nodes[::-1]
     low, high = t.min(), t.max()
-    adata.obs[key_added] = (t - low) / (high - low)
+    adata.obs[key_added] = np.round((t - low) / (high - low), _portable.COORDINATE_DECIMALS)
     adata.uns["coast"] = {"use_rep": use_rep, "nodes": nodes, "node_pseudostructure": (node_t - low) / (high - low)}
 
 
@@ -266,7 +268,7 @@ def _decoy_threshold(real: np.ndarray, decoy: np.ndarray, fdr: float = 0.05) -> 
 
 def test_genes(adata: AnnData, x: str = "pseudostructure", groupby: str | None = None, genes=None,
                layer: str = "counts", library: str | None = None, df: int = 6, fdr: float = 0.05, seed: int = 0,
-               n_jobs: int = 1) -> pd.DataFrame:
+               n_jobs: int = 1, min_counts: int = 10) -> pd.DataFrame:
     """Which genes change along the coordinate (or, with ``groupby``, change beyond the steps between clusters).
 
     Every gene gets a negative-binomial GLM on raw counts with a log(library) offset:
@@ -282,6 +284,9 @@ def test_genes(adata: AnnData, x: str = "pseudostructure", groupby: str | None =
 
     With thousands of units, tiny shifts are significant. ``log2_range`` gives the size of the effect: the range
     (5th to 95th percentile over units) of the spline part of the fit, in log2 units.
+
+    Genes with fewer than ``min_counts`` counts are never called and do not enter the decoy threshold: the fit of a
+    gene with a few counts drifts to infinity, and whether it counts as converged would hang on the last digits.
 
     ``library`` names an obs column of library sizes (default: total counts of ``layer``).
     Returns one row per gene; the threshold is in ``result.attrs['threshold']``.
@@ -304,7 +309,7 @@ def test_genes(adata: AnnData, x: str = "pseudostructure", groupby: str | None =
     lr, alpha, converged, log2_range = _lr_all(y, null, np.column_stack([null, _spline(position, df)[:, 1:]]), offset, n_jobs)
     decoy_lr, _, decoy_converged, _ = _lr_all(y, null, np.column_stack([null, _spline(decoy_position, df)[:, 1:]]),
                                            offset, n_jobs)
-    ok = converged.astype(bool)
+    ok = converged.astype(bool) & (np.asarray(y.sum(axis=0)).ravel() >= min_counts)
     threshold = _decoy_threshold(lr[ok], decoy_lr[ok & decoy_converged.astype(bool)], fdr)
     result = pd.DataFrame({"lr": lr, "p_chi2": chi2.sf(lr, df), "decoy_lr": decoy_lr, "log2_range": log2_range,
                            "alpha": alpha,

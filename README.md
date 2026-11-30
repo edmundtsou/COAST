@@ -55,6 +55,10 @@ curves = coast.tl.fit_curves(adata, result.index[result["significant"]])
 coast.pl.heatmap(curves)
 ```
 
+Results do not depend on the machine: with the package versions in `requirements.lock.txt`, the units, labels, coordinate and gene calls
+are the same on Linux and macOS and for any number of threads (fitted curves to about 0.01 log2). Only UMAP layouts, which are for
+drawing, differ.
+
 Two tutorials run the whole method on the kidney data of the paper (Visium HD) and reproduce its figures:
 
 - [`tutorials/control_vs_aki.ipynb`](tutorials/control_vs_aki.ipynb): two control and two injured (AKI) mouse kidneys.
@@ -77,7 +81,7 @@ matrices will be released with the paper.
 | `pp.doublets` | Optional. Flags units holding two structures: two incompatible identities in the whole unit (1) or in two places of it (2, a permutation test on its bins; 2a when the identities are adjacent), large and not convex (3), or two pieces joined by a neck (4). |
 | `pp.filter_genes` | Optional. Keeps genes detected in >= 5 % of units with >= 20 counts, plus listed markers. |
 | `pp.normalize` | Keeps raw counts in `layers["counts"]` and sets `X` to log1p(counts per 10k). |
-| `pp.integrate` | Variable genes (ranked within each sample; with `group_key`, only genes variable in every group) → PCA → Harmony → neighbours → UMAP. |
+| `pp.integrate` | Variable genes (ranked within each sample; with `group_key`, only genes variable in every group) → PCA → Harmony → neighbours → UMAP. The same on every machine, except the UMAP layout. |
 | `tl.label_clusters` | Gives each cluster the name of its best-scoring marker panel (any panels; control genes from the variable genes) and returns the score table with each cluster's margin over the runner-up. |
 | `tl.pseudostructure` | Fits an elastic principal curve ([ElPiGraph](https://github.com/j-bac/elpigraph-python)) through the integrated embedding and projects units onto it. Units beyond the curve's ends go on the extension of the end edge. Marker genes set the direction. The coordinate is scaled to [0, 1]. |
 | `tl.test_genes` | Fits a negative-binomial GLM per gene (raw counts, log-library offset, cubic spline in the coordinate) and compares it with an intercept-only model, or with one mean per cluster when `groupby` is given. Genes are called against a decoy with the coordinate shuffled. |
