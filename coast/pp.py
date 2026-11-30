@@ -8,6 +8,8 @@ import pandas as pd
 import scanpy as sc
 from anndata import AnnData
 
+from . import _portable
+
 # Mitochondrial and ribosomal genes (mouse and human symbols). They are kept out of the integration features.
 DEFAULT_EXCLUDE = r"^(?:mt-|MT-|Rp[ls]\d|RP[LS]\d|Mrp[ls]\d|MRP[LS]\d)"
 
@@ -180,8 +182,7 @@ def filter_genes(adata: AnnData, min_fraction: float = 0.05, min_counts: float =
 def normalize(adata: AnnData, target_sum: float = 1e4) -> None:
     """Keep raw counts in ``layers['counts']`` and set ``X`` to log1p(counts per ``target_sum``)."""
     adata.layers["counts"] = adata.X.copy()
-    sc.pp.normalize_total(adata, target_sum=target_sum)
-    sc.pp.log1p(adata)
+    adata.X = _portable.log_normalize(adata.X, target_sum)
 
 
 def integrate(adata: AnnData, batch_key: str = "sample", group_key: str | None = None, n_pcs: int = 50,
@@ -197,12 +198,9 @@ def integrate(adata: AnnData, batch_key: str = "sample", group_key: str | None =
     Writes ``var['coast_feature']``, ``obsm['X_pca']``, ``obsm['X_harmony']``, the neighbour graph and
     ``obsm['X_umap']``. ``X`` must hold log-normalised values (see `normalize`).
 
-    The paper used R harmony 2.0.5 (theta 6, lambda 1, 30 iterations). This uses harmonypy, the Python port,
-    whose numerics differ slightly; to match the paper exactly, run R harmony on ``obsm['X_pca']`` and store
-    the result in ``obsm['X_harmony']``.
+    PCA (exact) and Harmony (theta, lambda 1, at most 30 iterations) give the same numbers on every machine, as
+    does everything computed from them; only the UMAP layout, which is for drawing, depends on the machine.
     """
-    import harmonypy
-
     eligible = ~adata.var_names.str.contains(exclude) if exclude else np.ones(adata.n_vars, bool)
     features = eligible.copy()
     for group in [None] if group_key is None else adata.obs[group_key].unique():
@@ -213,13 +211,14 @@ def integrate(adata: AnnData, batch_key: str = "sample", group_key: str | None =
         features[eligible] &= hv["highly_variable"].reindex(sub.var_names).to_numpy(bool)
     adata.var["coast_feature"] = features
 
-    sc.pp.pca(adata, n_comps=n_pcs, mask_var="coast_feature", random_state=random_state)
-    harmony = harmonypy.run_harmony(adata.obsm["X_pca"], adata.obs, batch_key, theta=theta, lamb=1,
-                                    max_iter_harmony=30, random_state=random_state, verbose=False)
-    adata.obsm["X_harmony"] = np.asarray(harmony.Z_corr, dtype=float)
+    adata.obsm["X_pca"] = _portable.pca(adata.X[:, features], n_pcs)
+    adata.obsm["X_harmony"] = _portable.harmony(adata.obsm["X_pca"], adata.obs[batch_key].astype(str).to_numpy(),
+                                                theta=theta, seed=random_state)
     # exact neighbours: deterministic, and scanpy 1.11 fails on the sparse arrays pynndescent>=0.7 returns
     sc.pp.neighbors(adata, use_rep="X_harmony", n_neighbors=n_neighbors, transformer="sklearn",
                     random_state=random_state)
+    graph = adata.obsp["connectivities"]
+    graph.data = np.round(graph.data.astype(float), _portable.GRAPH_DECIMALS).astype(np.float32)
     sc.tl.umap(adata, min_dist=0.3, random_state=random_state)
 
 

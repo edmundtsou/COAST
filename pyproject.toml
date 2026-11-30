@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "coast"
-version = "0.1.0"
+version = "0.2.0"
 description = "Continuous Ordering of Anatomical Structures from Transcriptomics: order cross-sections of a repeated tissue structure along one continuous axis."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,7 +14,6 @@ dependencies = [
     "pandas",
     "anndata",
     "scanpy>=1.10",
-    "harmonypy>=2",
     "elpigraph-python>=0.3.4",
     "shapely>=2.1",
     "h5py",
