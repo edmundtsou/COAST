@@ -12,7 +12,9 @@ from scipy.stats import spearmanr
 
 
 def label_clusters(adata: AnnData, panels: Mapping[str, Sequence[str]], cluster_key: str = "leiden",
-                   key_added: str = "label", min_score: float = 0.5, n_top_genes: int | None = 2000) -> pd.DataFrame:
+                   key_added: str = "label", min_score: float = 0.5, n_top_genes: int | None = 2000,
+                   subcluster_margin: float | None = None, subcluster_resolution: float = 0.5,
+                   family: Mapping[str, str] | None = None, random_state: int = 0) -> pd.DataFrame:
     """Give every cluster the name of the marker panel with the highest mean score in it.
 
     ``panels`` maps any structure name to its marker genes. Each panel is scored per unit with
@@ -21,6 +23,14 @@ def label_clusters(adata: AnnData, panels: Mapping[str, Sequence[str]], cluster_
     cluster whose best mean score is below ``min_score`` is labelled ``"Unassigned"``. Writes ``obs[key_added]`` and
     returns the cluster x panel table of mean scores with ``label`` and ``margin`` (best minus second-best score;
     a small margin means two panels fit almost equally well), so every label can be checked by eye.
+
+    Optional sub-clustering (``subcluster_margin`` set): a labelled cluster whose margin is below
+    ``subcluster_margin`` mixes two structures, so it is split once by Leiden at ``subcluster_resolution`` on the
+    existing neighbour graph (``obsp['connectivities']``) and each piece takes its own best panel. With ``family``
+    (panel -> structure family), only clusters whose two best panels belong to different families are split, so
+    neighbouring subtypes of one structure (e.g. two thick-limb panels) are left alone. The pieces are written to
+    ``obs[cluster_key + '_sub']`` (e.g. ``'2,0'``) and the returned table is indexed by them. One round only: a piece
+    that is still ambiguous keeps its best panel and its small margin in the table.
     """
     pool = None
     if n_top_genes:
@@ -34,10 +44,25 @@ def label_clusters(adata: AnnData, panels: Mapping[str, Sequence[str]], cluster_
             raise ValueError(f"no gene of panel {name!r} is in the data")
         sc.tl.score_genes(adata, present, score_name="_coast_score", gene_pool=pool, random_state=0)
         scores[name] = adata.obs.pop("_coast_score")
-    means = scores.groupby(adata.obs[cluster_key].to_numpy()).mean()
+    clusters = adata.obs[cluster_key].astype(str)
+    means = scores.groupby(clusters.to_numpy()).mean()
+    if subcluster_margin is not None:
+        top = means.apply(lambda r: r.nlargest(2).index.tolist(), axis=1)
+        fam = (lambda p: family.get(p, p)) if family is not None else (lambda p: p)
+        mixed = [c for c in means.index if means.loc[c].max() >= min_score
+                 and means.loc[c, top[c][0]] - means.loc[c, top[c][1]] < subcluster_margin
+                 and fam(top[c][0]) != fam(top[c][1])]
+        sub = cluster_key + "_sub"
+        if mixed:
+            sc.tl.leiden(adata, resolution=subcluster_resolution, restrict_to=(cluster_key, mixed), key_added=sub,
+                         flavor="igraph", n_iterations=2, random_state=random_state)
+        else:
+            adata.obs[sub] = adata.obs[cluster_key]
+        clusters = adata.obs[sub].astype(str)
+        means = scores.groupby(clusters.to_numpy()).mean()
     top2 = np.sort(means.to_numpy(), axis=1)[:, ::-1]
     labels = means.idxmax(axis=1).where(means.max(axis=1) >= min_score, "Unassigned")
-    adata.obs[key_added] = pd.Categorical(adata.obs[cluster_key].map(labels))
+    adata.obs[key_added] = pd.Categorical(clusters.map(labels))
     return means.assign(label=labels, margin=top2[:, 0] - top2[:, 1])
 
 
