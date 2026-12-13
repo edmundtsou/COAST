@@ -78,11 +78,13 @@ def _marker_score(adata: AnnData, genes: Sequence[str] | None) -> np.ndarray:
 
 def pseudostructure(adata: AnnData, use_rep: str = "X_harmony", early_genes: Sequence[str] | None = None,
                     late_genes: Sequence[str] | None = None, n_nodes: int = 50, lam: float = 0.01, mu: float = 0.1,
-                    end_stretch: float = 2.0, seed: int = 0, key_added: str = "pseudostructure") -> None:
+                    end_stretch: float = 2.0, seed: int = 0, key_added: str = "pseudostructure",
+                    n_starts: int = 7) -> None:
     """Order units along one elastic principal curve through the integrated embedding.
 
     1. Fit an elastic principal curve (ElPiGraph; ``n_nodes`` nodes, stretching ``lam``, bending ``mu``)
-       through ``obsm[use_rep]`` and project every unit onto it.
+       through ``obsm[use_rep]`` and project every unit onto it. One fit can stop at a worse curve, so fit from
+       ``n_starts`` starts (a straight line, then `_start_route`s) and keep the curve with the lowest energy.
     2. The projection clips every unit beyond an end node to that node, which piles units up at the two ends.
        Such units are instead placed on the straight continuation of the end edge, at most ``end_stretch``
        end-edge lengths out (the princurve / Slingshot convention). No other unit moves.
@@ -95,8 +97,15 @@ def pseudostructure(adata: AnnData, use_rep: str = "X_harmony", early_genes: Seq
     import networkx as nx
 
     X = np.asarray(adata.obsm[use_rep], dtype=float)
-    np.random.seed(seed)  # elpigraph draws the start vector of its first principal component from numpy's global state
-    graph = elpigraph.computeElasticPrincipalCurve(X, n_nodes, Lambda=lam, Mu=mu, Do_PCA=False)[0]
+    graphs = []
+    for i in range(n_starts):
+        start = {}
+        if i:
+            route = _start_route(X, (12, 14, 16)[(i - 1) % 3], seed + (i - 1) // 3)
+            start = dict(InitNodePositions=route, InitEdges=np.c_[np.arange(len(route) - 1), np.arange(1, len(route))])
+        np.random.seed(seed)  # elpigraph draws the start vector of its first principal component from numpy's global state
+        graphs.append(elpigraph.computeElasticPrincipalCurve(X, n_nodes, Lambda=lam, Mu=mu, Do_PCA=False, **start)[0])
+    graph = min(graphs, key=lambda g: g["FinalReport"]["ENERGY"])
     chain = nx.Graph(graph["Edges"][0].tolist())
     ends = [node for node, degree in chain.degree if degree == 1]
     path = nx.shortest_path(chain, ends[0], ends[1])
@@ -119,6 +128,30 @@ def pseudostructure(adata: AnnData, use_rep: str = "X_harmony", early_genes: Seq
     low, high = t.min(), t.max()
     adata.obs[key_added] = (t - low) / (high - low)
     adata.uns["coast"] = {"use_rep": use_rep, "nodes": nodes, "node_pseudostructure": (node_t - low) / (high - low)}
+
+
+def _start_route(X: np.ndarray, k: int, seed: int) -> np.ndarray:
+    """``k`` k-means centres of ``X``, ordered along the path that visits each once with the smallest sum of squared
+    steps (exact, by dynamic programming over subsets: Held-Karp)."""
+    from scipy.spatial.distance import cdist
+    from sklearn.cluster import KMeans
+
+    centres = KMeans(k, n_init=4, random_state=seed).fit(X).cluster_centers_
+    step = cdist(centres, centres, "sqeuclidean")
+    cost, previous = np.full((1 << k, k), np.inf), np.full((1 << k, k), -1)
+    cost[1 << np.arange(k), np.arange(k)] = 0
+    for visited in range(1, (1 << k) - 1):
+        is_in = (visited >> np.arange(k) & 1).astype(bool)
+        inside, outside = np.flatnonzero(is_in), np.flatnonzero(~is_in)
+        via = cost[visited, inside][:, None] + step[np.ix_(inside, outside)]
+        best = via.argmin(0)
+        cost[visited | 1 << outside, outside] = via[best, np.arange(len(outside))]
+        previous[visited | 1 << outside, outside] = inside[best]
+    visited, node, order = (1 << k) - 1, int(cost[-1].argmin()), []
+    while node >= 0:
+        order.append(node)
+        visited, node = visited ^ 1 << node, int(previous[visited, node])
+    return centres[order[::-1]]
 
 
 # ---------------------------------------------------------------------------------------------------
