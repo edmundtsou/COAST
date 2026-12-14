@@ -55,6 +55,11 @@ curves = coast.tl.fit_curves(adata, result.index[result["significant"]])
 coast.pl.heatmap(curves)
 ```
 
+With the same package versions, units, labels, coordinate and gene calls are the same on every machine; only UMAP layouts differ. Tested on
+Linux (x86_64) and macOS (arm64 and x86_64) with numpy 2.4.6, scipy 1.17.1, pandas 2.3.3, scanpy 1.11.5, scikit-learn 1.9.0, igraph 1.0.0,
+leidenalg 0.12.0, umap-learn 0.5.12, elpigraph-python 0.3.4 and shapely 2.1.2
+(on Linux with `n_starts=1` only).
+
 Two tutorials run the whole method on the kidney data of the paper (Visium HD) and reproduce its figures:
 
 - [`tutorials/control_vs_aki.ipynb`](tutorials/control_vs_aki.ipynb): two control and two injured (AKI) mouse kidneys.
@@ -79,7 +84,7 @@ matrices will be released with the paper.
 | `pp.normalize` | Keeps raw counts in `layers["counts"]` and sets `X` to log1p(counts per 10k). |
 | `pp.integrate` | Variable genes (ranked within each sample; with `group_key`, only genes variable in every group) → PCA → Harmony → neighbours → UMAP. |
 | `tl.label_clusters` | Gives each cluster the name of its best-scoring marker panel (any panels; control genes from the variable genes) and returns the score table with each cluster's margin over the runner-up. Optionally (`subcluster_margin`) splits a cluster whose two best panels score almost equally (and, with `family`, belong to different structures) once more on the neighbour graph and labels each piece. |
-| `tl.pseudostructure` | Fits an elastic principal curve ([ElPiGraph](https://github.com/j-bac/elpigraph-python)) through the integrated embedding and projects units onto it. Units beyond the curve's ends go on the extension of the end edge. Marker genes set the direction. The coordinate is scaled to [0, 1]. |
+| `tl.pseudostructure` | Fits an elastic principal curve ([ElPiGraph](https://github.com/j-bac/elpigraph-python)) through the integrated embedding from `n_starts` starts, keeps the one with the lowest energy and projects units onto it. Units beyond the curve's ends go on the extension of the end edge. Marker genes set the direction. The coordinate is scaled to [0, 1]. |
 | `tl.test_genes` | Fits a negative-binomial GLM per gene (raw counts, log-library offset, cubic spline in the coordinate) and compares it with an intercept-only model, or with one mean per cluster when `groupby` is given. Genes are called against a decoy with the coordinate shuffled. |
 | `tl.fit_curves` | Fitted expression of each gene along the coordinate (log2 counts per 10k): a negative-binomial GAM, one penalised spline per sample, smoothing and dispersion by REML (tradeSeq's model). |
 | `tl.compare_groups` | Which genes differ between two groups of samples along the coordinate: gap curves, replicated by every sample pair and larger than mixed-sample splits. |
