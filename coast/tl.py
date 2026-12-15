@@ -78,15 +78,28 @@ def _marker_score(adata: AnnData, genes: Sequence[str] | None) -> np.ndarray:
     return adata.obs.pop("_coast_score").to_numpy(float)
 
 
+def _curve_from_start(X: np.ndarray, i: int, n_nodes: int, lam: float, mu: float, seed: int) -> dict:
+    """Start ``i`` of `pseudostructure`: 0 is ElPiGraph's own start (a straight line), later ones a `_start_route`."""
+    import elpigraph
+
+    start = {}
+    if i:
+        route = _start_route(X, (12, 14, 16)[(i - 1) % 3], seed + (i - 1) // 3)
+        start = dict(InitNodePositions=route, InitEdges=np.c_[np.arange(len(route) - 1), np.arange(1, len(route))])
+    np.random.seed(seed)  # elpigraph draws the start vector of its first principal component from numpy's global state
+    return elpigraph.computeElasticPrincipalCurve(X, n_nodes, Lambda=lam, Mu=mu, Do_PCA=False, **start)[0]
+
+
 def pseudostructure(adata: AnnData, use_rep: str = "X_harmony", early_genes: Sequence[str] | None = None,
                     late_genes: Sequence[str] | None = None, n_nodes: int = 50, lam: float = 0.01, mu: float = 0.1,
                     end_stretch: float = 2.0, seed: int = 0, key_added: str = "pseudostructure",
-                    n_starts: int = 7) -> None:
+                    n_starts: int = 7, n_jobs: int = 1) -> None:
     """Order units along one elastic principal curve through the integrated embedding.
 
     1. Fit an elastic principal curve (ElPiGraph; ``n_nodes`` nodes, stretching ``lam``, bending ``mu``)
        through ``obsm[use_rep]`` and project every unit onto it. One fit can stop at a worse curve, so fit from
-       ``n_starts`` starts (a straight line, then `_start_route`s) and keep the curve with the lowest energy.
+       ``n_starts`` starts (a straight line, then `_start_route`s) and keep the curve with the lowest energy. The starts
+       are independent; ``n_jobs`` fits them in parallel processes with the same result.
     2. The projection clips every unit beyond an end node to that node, which piles units up at the two ends.
        Such units are instead placed on the straight continuation of the end edge, at most ``end_stretch``
        end-edge lengths out (the princurve / Slingshot convention). No other unit moves.
@@ -97,16 +110,11 @@ def pseudostructure(adata: AnnData, use_rep: str = "X_harmony", early_genes: Seq
     """
     import elpigraph
     import networkx as nx
+    from joblib import Parallel, delayed
 
     X = np.asarray(adata.obsm[use_rep], dtype=float)
-    graphs = []
-    for i in range(n_starts):
-        start = {}
-        if i:
-            route = _start_route(X, (12, 14, 16)[(i - 1) % 3], seed + (i - 1) // 3)
-            start = dict(InitNodePositions=route, InitEdges=np.c_[np.arange(len(route) - 1), np.arange(1, len(route))])
-        np.random.seed(seed)  # elpigraph draws the start vector of its first principal component from numpy's global state
-        graphs.append(elpigraph.computeElasticPrincipalCurve(X, n_nodes, Lambda=lam, Mu=mu, Do_PCA=False, **start)[0])
+    graphs = Parallel(n_jobs=min(n_jobs, n_starts))(
+        delayed(_curve_from_start)(X, i, n_nodes, lam, mu, seed) for i in range(n_starts))
     graph = min(graphs, key=lambda g: g["FinalReport"]["ENERGY"])
     chain = nx.Graph(graph["Edges"][0].tolist())
     ends = [node for node, degree in chain.degree if degree == 1]
