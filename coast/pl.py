@@ -12,7 +12,7 @@ from .tl import fit_curves
 
 
 def curve(adata: AnnData, color: str = "pseudostructure", basis: str | None = None, dims: tuple[int, int] = (0, 1),
-          cmap: str = "viridis", legend: str = "right", s: float = 3, ax=None):
+          cmap: str = "viridis", legend: str = "right", s: float = 3, na_color: str = "lightgray", ax=None):
     """Units in two dimensions of an embedding, with the curve drawn through them.
 
     By default the embedding is the one the curve was fitted in (``uns['coast']['use_rep']``), whose first two
@@ -21,7 +21,8 @@ def curve(adata: AnnData, color: str = "pseudostructure", basis: str | None = No
     embedding; nodes no unit is nearest to are skipped. This places the curve for display only; the fit is unchanged.
 
     Categorical colours are scanpy's (``uns[color + '_colors']``) when set; units are drawn in random order so no
-    category hides another. ``legend="on data"`` writes each category at the median position of its units. Stars
+    category hides another. Units without a category (missing values) are drawn in ``na_color`` beneath the others
+    and listed as "NA" in the legend. ``legend="on data"`` writes each category at the median position of its units. Stars
     mark the two ends of the curve, 0 and 1 of the coordinate.
     """
     from scipy.spatial import cKDTree
@@ -43,9 +44,11 @@ def curve(adata: AnnData, color: str = "pseudostructure", basis: str | None = No
         palette = adata.uns.get(f"{color}_colors")
         if palette is None or len(palette) != len(levels):
             palette = [plt.cm.tab20(i % 20) for i in range(len(levels))]
+        codes = values.cat.codes.to_numpy()
+        missing = codes < 0                 # code -1: palette[-1] would give these units the last category's colour
         order = np.random.default_rng(0).permutation(len(values))
-        codes = values.cat.codes.to_numpy()[order]
-        ax.scatter(*X[order].T, s=s, lw=0, c=[palette[c] for c in codes], rasterized=True)
+        order = np.r_[order[missing[order]], order[~missing[order]]]
+        ax.scatter(*X[order].T, s=s, lw=0, c=[na_color if c < 0 else palette[c] for c in codes[order]], rasterized=True)
         for level, colour in zip(levels, palette):
             if legend == "on data":
                 inside = (values == level).to_numpy()
@@ -55,6 +58,8 @@ def curve(adata: AnnData, color: str = "pseudostructure", basis: str | None = No
                             bbox=dict(boxstyle="round,pad=0.25", fc="white", ec=colour, lw=0.8))
             else:
                 ax.scatter([], [], s=3, color=colour, label=str(level))
+        if legend != "on data" and missing.any():
+            ax.scatter([], [], s=3, color=na_color, label="NA")
         if legend != "on data":
             ax.legend(markerscale=4, frameon=False, fontsize=8)
     else:
